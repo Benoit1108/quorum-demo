@@ -3,7 +3,7 @@ schema: 1
 name: quorum-demo
 
 owner:
-  language: fr
+  language: en
 
 forge:
   kind: github
