@@ -1,22 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createApp } from '../src/app.js';
-import { memoryStore, seed, type StoredData } from '../src/store.js';
-
-function setup(initial?: StoredData) {
-  let n = 0;
-  const store = memoryStore(initial);
-  const app = createApp(store, () => `id${++n}`);
-  const call = (method: string, path: string, user?: string, body?: unknown) =>
-    app.request(`/api${path}`, {
-      method,
-      headers: {
-        ...(user ? { Authorization: `Bearer ${user}` } : {}),
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-  return { store, call };
-}
+import { seed, type StoredData } from '../src/store.js';
+import { setup, type Call } from './helpers.js';
 
 describe('authentication', () => {
   it('lists the users without authentication', async () => {
@@ -99,7 +83,6 @@ describe('reading lists', () => {
   });
 });
 
-type Call = ReturnType<typeof setup>['call'];
 type Json = Record<string, unknown>;
 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
