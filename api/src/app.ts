@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
 import { requireUser, type AuthEnv } from './auth.js';
+import { shareList, unshareList } from './share.js';
 import type { Store } from './store.js';
 import type { Book, ReadingList } from './types.js';
 
@@ -57,6 +58,7 @@ export function createApp(store: Store, newId: () => string = () => randomUUID()
       name,
       bookIds: [],
       createdAt: new Date().toISOString(),
+      visibility: 'private',
     };
     store.write({ ...data, lists: [...data.lists, list] });
     return c.json(list, 201);
@@ -93,6 +95,20 @@ export function createApp(store: Store, newId: () => string = () => randomUUID()
     const list = ownList(c.req.param('id'), c.get('user').id);
     if (!list) return c.json({ error: 'not found' }, 404);
     saveList({ ...list, bookIds: list.bookIds.filter((b) => b !== c.req.param('bookId')) });
+    return c.body(null, 204);
+  });
+
+  app.post('/lists/:id/share', (c) => {
+    const list = ownList(c.req.param('id'), c.get('user').id);
+    if (!list) return c.json({ error: 'not found' }, 404);
+    saveList(shareList(list));
+    return c.json(ownList(list.id, list.ownerId));
+  });
+
+  app.delete('/lists/:id/share', (c) => {
+    const list = ownList(c.req.param('id'), c.get('user').id);
+    if (!list) return c.json({ error: 'not found' }, 404);
+    saveList(unshareList(list));
     return c.body(null, 204);
   });
 
