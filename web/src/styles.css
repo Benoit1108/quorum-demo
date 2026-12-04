@@ -93,6 +93,33 @@ form,
   text-decoration: underline;
 }
 
+.share {
+  margin-bottom: 16px;
+}
+
+.share-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.share-row input {
+  flex: 1 1 240px;
+  min-width: 0;
+  font: inherit;
+}
+
+.share-status:empty {
+  margin: 0;
+}
+
+.shared {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
 .login {
   max-width: 320px;
   margin: 15vh auto;

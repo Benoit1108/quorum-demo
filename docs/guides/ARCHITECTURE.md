@@ -9,9 +9,29 @@ A reading-list app in one npm package: an API and a web front, both TypeScript.
 | `api/src/share.ts`    | share tokens and their constant-time lookup for the public route `GET /api/shared/:token`       |
 | `api/src/store.ts`    | storage: one JSON file (`data/db.json`, seeded on first start), written whole after each change |
 | `api/test/`           | API tests: `app.request()` on a memory store, no server                                         |
+| `web/src/Root.tsx`    | the front's routes (react-router, declarative mode), rendered by `main.tsx` in `BrowserRouter`  |
+| `web/src/App.tsx`     | the signed-in app: sign-in, lists and the owner's list view; its state stays out of the URL     |
 | `web/src/api.ts`      | the front's client of the API                                                                   |
 | `web/src/components/` | one component per screen part; each takes the client as a prop                                  |
 | `web/test/`           | component tests (Testing Library, jsdom) with `fakeClient()`                                    |
+
+## Front routes
+
+| Path             | What it shows                                                                                  |
+| ---------------- | ---------------------------------------------------------------------------------------------- |
+| `/shared/:token` | the public page of a shared list (`SharedPage`), read with the anonymous client `client(null)` |
+| `/shared/*`      | any other `/shared` path (no token, extra segments): the dead-link message, with no API call   |
+| `*`              | everything else: the app (`App`); the selected list is not in the URL                          |
+
+- `useParams` decodes the token, so the client encodes it again as one path segment
+  (`encodeURIComponent`): a `/` in the token cannot change the API path. Dot segments (`.`, `..`) are
+  removed by browsers and the router before the page sees them. The front does not check the token's
+  format: the API answers 404 to any token it does not know.
+- The public page alone renders `<meta name="robots" content="noindex">` and
+  `<meta name="referrer" content="no-referrer">` (React 19 hoists them into `<head>`), and sets the
+  tab title to its h1.
+- **Hosting**: the front is a single page. Whatever serves `dist/` must answer `/shared/*` (and any
+  other front path) with `index.html`; Vite's dev server and `vite preview` already do.
 
 ## Rules
 
