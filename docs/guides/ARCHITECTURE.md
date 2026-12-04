@@ -43,6 +43,17 @@ A reading-list app in one npm package: an API and a web front, both TypeScript.
 - The front never trusts its own state for rights: it shows what the API returns.
 - Accessibility: every input has a label, errors use `role="alert"`, the selected list uses
   `aria-current`.
+- Announcements: a component that reports outcomes ("Link copied.", "Sharing stopped. …") keeps a
+  `role="status"` region **always rendered**, empty when there is nothing to say, and only changes its
+  text; a region inserted with its text already in it is not reliably announced. It is emptied before
+  a repeated message so that the message is read again (see `ShareControls`). An error alert is the
+  opposite: it is removed when the action is retried, and each failure inserts a new node (keyed by
+  failure), so a second identical failure is announced too. A failure also empties the status region,
+  so that an earlier outcome ("Sharing stopped. …") does not sit beside the error.
+- Focus: when an action removes the control that had focus, focus goes to what replaced it (Share →
+  the link field, Stop sharing → Share, Try again → the new h1 or Try again). A button disabled while
+  its request runs (Share, Stop sharing) gets focus back after a failure if disabling it left focus
+  nowhere; if the user moved focus meanwhile, it stays where they put it.
 
 ## Commands
 
