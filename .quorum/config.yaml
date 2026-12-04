@@ -1,0 +1,43 @@
+# quorum configuration of this demo project: https://github.com/Benoit1108/quorum
+schema: 1
+name: quorum-demo
+
+owner:
+  language: fr
+
+forge:
+  kind: github
+  project: Benoit1108/quorum-demo
+  protectedBranches: api
+
+workflow:
+  branching: feature-branches
+
+tracker:
+  kind: github
+  keyPattern: '^[0-9]+$' # an issue number: /quorum 12
+
+commit:
+  format: '<type>(<scope>): <subject>, with #<issue> in the body'
+  pattern: "^(feat|fix|docs|refactor|test|chore|style|perf|ci)(\\([a-z-]+\\))?: .+"
+  forbidAttribution: true
+
+checks:
+  back:
+    paths: ['api/**']
+    test: 'npx vitest run api'
+    lint: 'npx eslint {files}'
+    format: 'npx prettier --check {files}'
+    types: 'npm run types'
+  front:
+    paths: ['web/**']
+    test: 'npx vitest run web'
+    lint: 'npx eslint {files}'
+    format: 'npx prettier --check {files}'
+    types: 'npm run types'
+
+knowledge:
+  guides: [docs/guides]
+
+steps:
+  specialists: auto
