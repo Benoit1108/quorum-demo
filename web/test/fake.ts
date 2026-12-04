@@ -13,6 +13,9 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     list: vi.fn(),
     addToList: vi.fn(),
     removeFromList: vi.fn(),
+    share: vi.fn(),
+    unshare: vi.fn(),
+    shared: vi.fn(),
     ...overrides,
   } as Client;
 }

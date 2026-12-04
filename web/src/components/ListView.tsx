@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Book, Client, ListDetail } from '../api';
 import { AddBook } from './AddBook';
+import { ShareControls } from './ShareControls';
 
 export function ListView({ api, id }: { api: Client; id: string }) {
   const [list, setList] = useState<ListDetail | null>(null);
@@ -22,6 +23,12 @@ export function ListView({ api, id }: { api: Client; id: string }) {
   return (
     <section className="list" aria-labelledby="list-title">
       <h2 id="list-title">{list.name}</h2>
+      <ShareControls
+        api={api}
+        id={id}
+        shareToken={list.visibility === 'shared' ? list.shareToken : undefined}
+        onChange={(sharing) => setList((current) => current && { ...current, ...sharing })}
+      />
       {list.books.length === 0 ? (
         <p className="hint">This list is empty.</p>
       ) : (
