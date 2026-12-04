@@ -1,9 +1,13 @@
 import { Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
 import { requireUser, type AuthEnv } from './auth.js';
-import { shareList, unshareList } from './share.js';
+import { findSharedList, shareList, unshareList } from './share.js';
 import type { Store } from './store.js';
-import type { Book, ReadingList } from './types.js';
+import type { Book, ReadingList, SharedList } from './types.js';
+
+/** The books of a list in library order, whatever order they were added in; unknown ids skipped. */
+const booksOf = (list: ReadingList, library: Book[]): Book[] =>
+  library.filter((b) => list.bookIds.includes(b.id));
 
 const text = (value: unknown, max: number): string | null => {
   if (typeof value !== 'string') return null;
@@ -24,6 +28,19 @@ export function createApp(store: Store, newId: () => string = () => randomUUID()
   const app = new Hono<AuthEnv>().basePath('/api');
 
   app.get('/users', (c) => c.json(store.read().users));
+
+  /** Public: anyone holding the link reads the list's name and books, whoever they are. */
+  app.get('/shared/:token', (c) => {
+    c.header('Cache-Control', 'no-store');
+    const data = store.read();
+    const list = findSharedList(data.lists, c.req.param('token'));
+    if (!list) return c.json({ error: 'not found' }, 404);
+    const shared: SharedList = {
+      name: list.name,
+      books: booksOf(list, data.books).map((b) => ({ title: b.title, author: b.author })),
+    };
+    return c.json(shared);
+  });
 
   app.use('/books/*', requireUser(store));
   app.use('/books', requireUser(store));
@@ -71,8 +88,7 @@ export function createApp(store: Store, newId: () => string = () => randomUUID()
   app.get('/lists/:id', (c) => {
     const list = ownList(c.req.param('id'), c.get('user').id);
     if (!list) return c.json({ error: 'not found' }, 404);
-    const books = store.read().books.filter((b) => list.bookIds.includes(b.id));
-    return c.json({ ...list, books });
+    return c.json({ ...list, books: booksOf(list, store.read().books) });
   });
 
   const saveList = (list: ReadingList) => {

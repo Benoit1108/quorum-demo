@@ -15,4 +15,7 @@ export type ReadingList = {
   shareToken?: string;
 };
 
+/** What a shared list's link shows: its name and the title and author of each book, nothing else. */
+export type SharedList = { name: string; books: Pick<Book, 'title' | 'author'>[] };
+
 export type Data = { users: User[]; books: Book[]; lists: ReadingList[] };
