@@ -1,7 +1,19 @@
 export type User = { id: string; name: string };
 export type Book = { id: string; title: string; author: string; addedBy: string };
-export type ReadingList = { id: string; ownerId: string; name: string; bookIds: string[]; createdAt: string };
+export type Visibility = 'private' | 'shared';
+export type ReadingList = {
+  id: string;
+  ownerId: string;
+  name: string;
+  bookIds: string[];
+  createdAt: string;
+  visibility: Visibility;
+  /** Present only while the list is shared. */
+  shareToken?: string;
+};
 export type ListDetail = ReadingList & { books: Book[] };
+/** What anyone holding a share link reads: the list's name and each book's title and author. */
+export type SharedList = { name: string; books: { title: string; author: string }[] };
 
 export class ApiError extends Error {
   constructor(
@@ -38,6 +50,10 @@ export function client(user: string | null, base = '/api') {
     list: (id: string) => call<ListDetail>('GET', `/lists/${id}`),
     addToList: (id: string, bookId: string) => call<ReadingList>('POST', `/lists/${id}/books`, { bookId }),
     removeFromList: (id: string, bookId: string) => call<void>('DELETE', `/lists/${id}/books/${bookId}`),
+    share: (id: string) => call<ReadingList>('POST', `/lists/${id}/share`),
+    unshare: (id: string) => call<void>('DELETE', `/lists/${id}/share`),
+    /** Reads a shared list; the token comes from the URL, so it is encoded to stay one path segment. */
+    shared: (token: string) => call<SharedList>('GET', `/shared/${encodeURIComponent(token)}`),
   };
 }
 
