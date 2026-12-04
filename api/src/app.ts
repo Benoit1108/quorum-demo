@@ -1,0 +1,100 @@
+import { Hono } from 'hono';
+import { randomUUID } from 'node:crypto';
+import { requireUser, type AuthEnv } from './auth.js';
+import type { Store } from './store.js';
+import type { Book, ReadingList } from './types.js';
+
+const text = (value: unknown, max: number): string | null => {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= max ? trimmed : null;
+};
+
+async function body(req: { json: () => Promise<unknown> }): Promise<Record<string, unknown>> {
+  try {
+    const parsed = await req.json();
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function createApp(store: Store, newId: () => string = () => randomUUID()) {
+  const app = new Hono<AuthEnv>().basePath('/api');
+
+  app.get('/users', (c) => c.json(store.read().users));
+
+  app.use('/books/*', requireUser(store));
+  app.use('/books', requireUser(store));
+  app.use('/lists/*', requireUser(store));
+  app.use('/lists', requireUser(store));
+
+  app.get('/books', (c) => c.json(store.read().books));
+
+  app.post('/books', async (c) => {
+    const input = await body(c.req);
+    const title = text(input.title, 200);
+    const author = text(input.author, 120);
+    if (!title || !author) return c.json({ error: 'title and author are required' }, 400);
+    const data = store.read();
+    const book: Book = { id: newId(), title, author, addedBy: c.get('user').id };
+    store.write({ ...data, books: [...data.books, book] });
+    return c.json(book, 201);
+  });
+
+  app.get('/lists', (c) => {
+    const me = c.get('user').id;
+    return c.json(store.read().lists.filter((l) => l.ownerId === me));
+  });
+
+  app.post('/lists', async (c) => {
+    const name = text((await body(c.req)).name, 80);
+    if (!name) return c.json({ error: 'name is required' }, 400);
+    const data = store.read();
+    const list: ReadingList = {
+      id: newId(),
+      ownerId: c.get('user').id,
+      name,
+      bookIds: [],
+      createdAt: new Date().toISOString(),
+    };
+    store.write({ ...data, lists: [...data.lists, list] });
+    return c.json(list, 201);
+  });
+
+  /** The list when the caller owns it; another user's list answers 404, like a missing one. */
+  const ownList = (id: string, userId: string) =>
+    store.read().lists.find((l) => l.id === id && l.ownerId === userId);
+
+  app.get('/lists/:id', (c) => {
+    const list = ownList(c.req.param('id'), c.get('user').id);
+    if (!list) return c.json({ error: 'not found' }, 404);
+    const books = store.read().books.filter((b) => list.bookIds.includes(b.id));
+    return c.json({ ...list, books });
+  });
+
+  const saveList = (list: ReadingList) => {
+    const data = store.read();
+    store.write({ ...data, lists: data.lists.map((l) => (l.id === list.id ? list : l)) });
+  };
+
+  app.post('/lists/:id/books', async (c) => {
+    const list = ownList(c.req.param('id'), c.get('user').id);
+    if (!list) return c.json({ error: 'not found' }, 404);
+    const bookId = text((await body(c.req)).bookId, 64);
+    if (!bookId || !store.read().books.some((b) => b.id === bookId)) {
+      return c.json({ error: 'unknown book' }, 400);
+    }
+    if (!list.bookIds.includes(bookId)) saveList({ ...list, bookIds: [...list.bookIds, bookId] });
+    return c.json(ownList(list.id, list.ownerId));
+  });
+
+  app.delete('/lists/:id/books/:bookId', (c) => {
+    const list = ownList(c.req.param('id'), c.get('user').id);
+    if (!list) return c.json({ error: 'not found' }, 404);
+    saveList({ ...list, bookIds: list.bookIds.filter((b) => b !== c.req.param('bookId')) });
+    return c.body(null, 204);
+  });
+
+  return app;
+}
