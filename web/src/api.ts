@@ -14,6 +14,8 @@ export type ReadingList = {
 export type ListDetail = ReadingList & { books: Book[] };
 /** What anyone holding a share link reads: the list's name and each book's title and author. */
 export type SharedList = { name: string; books: { title: string; author: string }[] };
+/** The owner's Markdown export of a list: the file's bytes and the name the API gave it. */
+export type MarkdownExport = { blob: Blob; filename: string };
 
 export class ApiError extends Error {
   constructor(
@@ -24,9 +26,21 @@ export class ApiError extends Error {
   }
 }
 
+const EXPORT_FALLBACK_NAME = 'reading-list.md';
+
+/**
+ * The file name of a `Content-Disposition` header in its quoted form `filename="…"`, the one the API
+ * sends; `reading-list.md` when the name is missing, empty or unquoted.
+ */
+function fileNameOf(disposition: string | null): string {
+  const match = /(?:^|;)\s*filename\s*=\s*"([^"]*)"/i.exec(disposition ?? '');
+  return match?.[1] || EXPORT_FALLBACK_NAME;
+}
+
 /** A thin client of the API; `user` is sent as the demo bearer token. */
 export function client(user: string | null, base = '/api') {
-  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  /** Sends the request and returns the answer, or throws an `ApiError` when it is not a success. */
+  async function send(method: string, path: string, body?: unknown): Promise<Response> {
     const res = await fetch(`${base}${path}`, {
       method,
       headers: {
@@ -39,7 +53,16 @@ export function client(user: string | null, base = '/api') {
       const payload = (await res.json().catch(() => ({}))) as { error?: string };
       throw new ApiError(res.status, payload.error ?? res.statusText);
     }
+    return res;
+  }
+  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const res = await send(method, path, body);
     return (res.status === 204 ? undefined : await res.json()) as T;
+  }
+  /** The list as a Markdown file, named as the API's `Content-Disposition` says. */
+  async function exportMarkdown(id: string): Promise<MarkdownExport> {
+    const res = await send('GET', `/lists/${id}/export.md`);
+    return { blob: await res.blob(), filename: fileNameOf(res.headers.get('Content-Disposition')) };
   }
   return {
     users: () => call<User[]>('GET', '/users'),
@@ -54,6 +77,7 @@ export function client(user: string | null, base = '/api') {
     unshare: (id: string) => call<void>('DELETE', `/lists/${id}/share`),
     /** Reads a shared list; the token comes from the URL, so it is encoded to stay one path segment. */
     shared: (token: string) => call<SharedList>('GET', `/shared/${encodeURIComponent(token)}`),
+    exportMarkdown,
   };
 }
 

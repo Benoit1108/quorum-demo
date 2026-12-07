@@ -97,3 +97,74 @@ describe('client.share and client.unshare', () => {
     expect(result).toBeUndefined();
   });
 });
+
+/** An answer of the export route: a Markdown body with the given headers. */
+function markdown(body: string, headers: Record<string, string>) {
+  return new Response(body, {
+    status: 200,
+    headers: { 'Content-Type': 'text/markdown; charset=utf-8', ...headers },
+  });
+}
+
+const SUMMER_READS_MD = '# Summer reads\n\n- *The Left Hand of Darkness* — Ursula K. Le Guin\n';
+const SUMMER_READS_FILE = { 'Content-Disposition': 'attachment; filename="summer-reads.md"' };
+
+describe('client.exportMarkdown (F5)', () => {
+  it('asks for the Markdown export of the list as its owner', async () => {
+    fetchMock.mockResolvedValue(markdown(SUMMER_READS_MD, SUMMER_READS_FILE));
+
+    await client('alice').exportMarkdown('l1');
+
+    const request = onlyRequest();
+    expect(request.url).toBe('/api/lists/l1/export.md');
+    // `fetch` sends GET when no method is given.
+    expect(request.method ?? 'GET').toBe('GET');
+    expect(request.headers.get('Authorization')).toBe('Bearer alice');
+  });
+
+  // `Response.blob()` gives Node's Blob, not jsdom's: `instanceof Blob` would fail on the right code, so the
+  // test reads the Blob's bytes instead.
+  it('resolves with the body as a Blob of its exact bytes', async () => {
+    fetchMock.mockResolvedValue(markdown(SUMMER_READS_MD, SUMMER_READS_FILE));
+
+    const { blob } = await client('alice').exportMarkdown('l1');
+
+    expect(blob.size).toBe(new TextEncoder().encode(SUMMER_READS_MD).length);
+    expect(await blob.text()).toBe(SUMMER_READS_MD);
+  });
+
+  it.each(['summer-reads.md', 'holidays.md'])(
+    'takes the file name %s from Content-Disposition',
+    async (name) => {
+      fetchMock.mockResolvedValue(
+        markdown(SUMMER_READS_MD, { 'Content-Disposition': `attachment; filename="${name}"` }),
+      );
+
+      const { filename } = await client('alice').exportMarkdown('l1');
+
+      expect(filename).toBe(name);
+    },
+  );
+
+  it.each([
+    ['there is no Content-Disposition', {}],
+    ['Content-Disposition has no file name', { 'Content-Disposition': 'attachment' }],
+    ['the file name is empty', { 'Content-Disposition': 'attachment; filename=""' }],
+    ['the file name is unquoted', { 'Content-Disposition': 'attachment; filename=holidays.md' }],
+  ])('names the file "reading-list.md" when %s', async (_, headers: Record<string, string>) => {
+    fetchMock.mockResolvedValue(markdown(SUMMER_READS_MD, headers));
+
+    const { filename } = await client('alice').exportMarkdown('l1');
+
+    expect(filename).toBe('reading-list.md');
+  });
+
+  it.each([404, 500])('rejects with an ApiError of status %i on a failed answer', async (status) => {
+    fetchMock.mockResolvedValue(json(status, { error: 'boom' }));
+
+    const failure = client('alice').exportMarkdown('l1');
+
+    await expect(failure).rejects.toBeInstanceOf(ApiError);
+    await expect(failure).rejects.toMatchObject({ status });
+  });
+});
