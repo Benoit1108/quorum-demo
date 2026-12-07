@@ -284,3 +284,114 @@ describe('book order', () => {
     expect(list.books.map((b) => b.id)).toEqual(['b1', 'b3']);
   });
 });
+
+/** The export of the seed's l1, as Alice owns it (E1). The separator is an em dash (U+2014). */
+const SUMMER_READS_MD =
+  '# Summer reads\n\n' +
+  '- *The Left Hand of Darkness* — Ursula K. Le Guin\n' +
+  '- *Invisible Cities* — Italo Calvino\n';
+
+const exportOf = (call: Call, id: string, user?: string) => call('GET', `/lists/${id}/export.md`, user);
+
+/** The exact bytes of a response body. */
+const bytes = async (res: Response) => new Uint8Array(await res.arrayBuffer());
+
+/** A string as UTF-8 bytes. */
+const utf8 = (value: string) => new TextEncoder().encode(value);
+
+describe('exporting a list as Markdown', () => {
+  it('answers the owner 200 with the list as Markdown, as an attachment that is not cached or sniffed (E1)', async () => {
+    const { call } = setup();
+
+    const res = await exportOf(call, 'l1', 'alice');
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Type')).toBe('text/markdown; charset=utf-8');
+    expect(res.headers.get('Content-Disposition')).toBe('attachment; filename="summer-reads.md"');
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(await bytes(res)).toEqual(utf8(SUMMER_READS_MD));
+  });
+
+  it("answers 404 to another user's list and to a missing list (E2)", async () => {
+    const { call } = setup();
+
+    expect(await answer(await exportOf(call, 'l1', 'bob'))).toEqual([404, NOT_FOUND]);
+    expect(await answer(await exportOf(call, 'nope', 'alice'))).toEqual([404, NOT_FOUND]);
+  });
+
+  it('answers 401 without a known user (E2)', async () => {
+    const { call } = setup();
+
+    expect(await answer(await exportOf(call, 'l1'))).toEqual([401, UNAUTHENTICATED]);
+    expect(await answer(await exportOf(call, 'l1', 'mallory'))).toEqual([401, UNAUTHENTICATED]);
+  });
+
+  it('says an empty list has no books yet, in a file named after it (E3)', async () => {
+    const { call } = setup();
+    const created = await call('POST', '/lists', 'bob', { name: 'Holidays' });
+    expect(created.status).toBe(201);
+
+    const res = await exportOf(call, 'id1', 'bob');
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Disposition')).toBe('attachment; filename="holidays.md"');
+    expect(await bytes(res)).toEqual(utf8('# Holidays\n\nThis list has no books yet.\n'));
+  });
+
+  it('writes the books in library order, as the list shows them, not in the order they were added (E4)', async () => {
+    const { call, store } = setup();
+    await call('POST', '/lists/l2/books', 'bob', { bookId: 'b1' });
+    expect(store.read().lists.find((l) => l.id === 'l2')?.bookIds).toEqual(['b3', 'b1']);
+    const shown = (await json(await call('GET', '/lists/l2', 'bob'))) as { books: { title: string }[] };
+    expect(shown.books.map((b) => b.title)).toEqual(['The Left Hand of Darkness', 'Piranesi']);
+
+    const res = await exportOf(call, 'l2', 'bob');
+
+    expect(await res.text()).toBe(
+      '# To read\n\n' +
+        '- *The Left Hand of Darkness* — Ursula K. Le Guin\n' +
+        '- *Piranesi* — Susanna Clarke\n',
+    );
+  });
+
+  it('exports a shared list exactly as a private one, without its token, ids or owner (E5)', async () => {
+    const { call } = setup();
+    const token = await share(call, 'l1', 'alice');
+    expect(token).toMatch(TOKEN);
+
+    const res = await exportOf(call, 'l1', 'alice');
+    const body = new TextDecoder().decode(await bytes(res));
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Disposition')).toBe('attachment; filename="summer-reads.md"');
+    expect(body).toBe(SUMMER_READS_MD);
+    for (const leak of [token as string, 'l1', 'alice', 'b1', 'addedBy', 'createdAt']) {
+      expect(body).not.toContain(leak);
+    }
+  });
+
+  it('keeps a quote and a line break of the name out of the header, and the heading on one line (E6)', async () => {
+    const { call } = setup();
+    const created = await call('POST', '/lists', 'alice', { name: 'a"b\r\nc' });
+    expect(created.status).toBe(201);
+
+    const res = await exportOf(call, 'id1', 'alice');
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Disposition')).toBe('attachment; filename="a-b-c.md"');
+    expect(await res.text()).toBe('# a"b c\n\nThis list has no books yet.\n');
+  });
+
+  it('names the file "reading-list.md" when the name leaves no slug, and keeps the name in UTF-8 (E8)', async () => {
+    const { call } = setup();
+    const created = await call('POST', '/lists', 'alice', { name: '読む本' });
+    expect(created.status).toBe(201);
+
+    const res = await exportOf(call, 'id1', 'alice');
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Disposition')).toBe('attachment; filename="reading-list.md"');
+    expect(await bytes(res)).toEqual(utf8('# 読む本\n\nThis list has no books yet.\n'));
+  });
+});

@@ -15,7 +15,10 @@ export type ReadingList = {
   shareToken?: string;
 };
 
-/** What a shared list's link shows: its name and the title and author of each book, nothing else. */
+/**
+ * What may leave the owner's hands, in the share link's answer and in the Markdown export:
+ * the list's name and the title and author of each book, nothing else.
+ */
 export type SharedList = { name: string; books: Pick<Book, 'title' | 'author'>[] };
 
 export type Data = { users: User[]; books: Book[]; lists: ReadingList[] };
