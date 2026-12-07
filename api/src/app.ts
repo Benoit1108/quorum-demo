@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
 import { requireUser, type AuthEnv } from './auth.js';
+import { slugify, toMarkdown } from './markdown.js';
 import { findSharedList, shareList, unshareList } from './share.js';
 import type { Store } from './store.js';
 import type { Book, ReadingList, SharedList } from './types.js';
@@ -8,6 +9,12 @@ import type { Book, ReadingList, SharedList } from './types.js';
 /** The books of a list in library order, whatever order they were added in; unknown ids skipped. */
 const booksOf = (list: ReadingList, library: Book[]): Book[] =>
   library.filter((b) => list.bookIds.includes(b.id));
+
+/** What may leave the owner's hands: the list's name and each book's title and author, nothing else. */
+const summaryOf = (list: ReadingList, library: Book[]): SharedList => ({
+  name: list.name,
+  books: booksOf(list, library).map((b) => ({ title: b.title, author: b.author })),
+});
 
 const text = (value: unknown, max: number): string | null => {
   if (typeof value !== 'string') return null;
@@ -35,11 +42,7 @@ export function createApp(store: Store, newId: () => string = () => randomUUID()
     const data = store.read();
     const list = findSharedList(data.lists, c.req.param('token'));
     if (!list) return c.json({ error: 'not found' }, 404);
-    const shared: SharedList = {
-      name: list.name,
-      books: booksOf(list, data.books).map((b) => ({ title: b.title, author: b.author })),
-    };
-    return c.json(shared);
+    return c.json(summaryOf(list, data.books));
   });
 
   app.use('/books/*', requireUser(store));
@@ -89,6 +92,18 @@ export function createApp(store: Store, newId: () => string = () => randomUUID()
     const list = ownList(c.req.param('id'), c.get('user').id);
     if (!list) return c.json({ error: 'not found' }, 404);
     return c.json({ ...list, books: booksOf(list, store.read().books) });
+  });
+
+  /** The owner's list as a Markdown file: name and the title and author of each book, nothing else. */
+  app.get('/lists/:id/export.md', (c) => {
+    c.header('Cache-Control', 'no-store');
+    const list = ownList(c.req.param('id'), c.get('user').id);
+    if (!list) return c.json({ error: 'not found' }, 404);
+    return c.body(toMarkdown(summaryOf(list, store.read().books)), 200, {
+      'Content-Type': 'text/markdown; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${slugify(list.name)}.md"`,
+      'X-Content-Type-Options': 'nosniff',
+    });
   });
 
   const saveList = (list: ReadingList) => {

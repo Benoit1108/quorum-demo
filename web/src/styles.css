@@ -114,6 +114,10 @@ form,
   margin: 0;
 }
 
+.export {
+  margin-bottom: 16px;
+}
+
 .shared {
   max-width: 640px;
   margin: 0 auto;

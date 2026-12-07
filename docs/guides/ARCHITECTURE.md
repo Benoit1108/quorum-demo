@@ -6,6 +6,7 @@ A reading-list app in one npm package: an API and a web front, both TypeScript.
 | --------------------- | ----------------------------------------------------------------------------------------------- |
 | `api/src/app.ts`      | the routes (Hono), all under `/api`; `createApp(store)` so tests use a memory store             |
 | `api/src/auth.ts`     | demo authentication: `Authorization: Bearer <user id>`, no password                             |
+| `api/src/markdown.ts` | a list as Markdown (`toMarkdown`) and its file name (`slugify`), for the owner's export         |
 | `api/src/share.ts`    | share tokens and their constant-time lookup for the public route `GET /api/shared/:token`       |
 | `api/src/store.ts`    | storage: one JSON file (`data/db.json`, seeded on first start), written whole after each change |
 | `api/test/`           | API tests: `app.request()` on a memory store, no server                                         |

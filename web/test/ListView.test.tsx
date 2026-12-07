@@ -508,3 +508,183 @@ function dropFocus() {
     title.blur();
   });
 }
+
+const EXPORT_FAILED = /^Could not export this list\. Try again\.$/;
+const OBJECT_URL = 'blob:http://localhost/export-1';
+
+type ExportOutcome = { filename: string } | Error | Promise<Settled>;
+
+/**
+ * The owner's view of l1, whose `exportMarkdown` takes the next outcome of its queue on each call: a file
+ * name to resolve with a Blob under that name, an error to reject with, or a held outcome that keeps the
+ * call pending until the test settles it ('ok' resolves as `summer-reads.md`, 'fail' rejects with a 500).
+ * Returns the client and the Blob the export resolves with.
+ */
+function renderExport(outcomes: ExportOutcome[]) {
+  const queue = [...outcomes];
+  const blob = new Blob(['# Summer reads\n'], { type: 'text/markdown' });
+  const api = fakeClient({
+    list: vi.fn(async () => privateDetail),
+    exportMarkdown: vi.fn(async () => {
+      const next = queue.shift() ?? { filename: 'summer-reads.md' };
+      const outcome =
+        next instanceof Promise
+          ? (await next) === 'fail'
+            ? new ApiError(500, 'boom')
+            : { filename: 'summer-reads.md' }
+          : next;
+      if (outcome instanceof Error) throw outcome;
+      return { blob, filename: outcome.filename };
+    }),
+  });
+  render(<ListView api={api} id="l1" />);
+  return { api, blob };
+}
+
+/** Stubs the object URL calls jsdom lacks, and records each link clicked with its href and download. */
+function stubDownload() {
+  const createObjectURL = vi.fn<(blob: Blob) => string>(() => OBJECT_URL);
+  const revokeObjectURL = vi.fn<(url: string) => void>();
+  Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true });
+  Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURL, configurable: true });
+  const clicked: { href: string | null; download: string | null }[] = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    clicked.push({ href: this.getAttribute('href'), download: this.getAttribute('download') });
+  });
+  return { createObjectURL, revokeObjectURL, click, clicked };
+}
+
+function exportButton() {
+  return screen.findByRole('button', { name: 'Export as Markdown' });
+}
+
+describe('ListView, exporting the list as Markdown', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(URL, 'createObjectURL');
+    Reflect.deleteProperty(URL, 'revokeObjectURL');
+  });
+
+  it('offers "Export as Markdown" in the owner\'s view of the list (F1)', async () => {
+    renderExport([]);
+
+    await screen.findByRole('heading', { level: 2, name: 'Summer reads' });
+    expect(screen.getByRole('button', { name: 'Export as Markdown' })).toBeInTheDocument();
+  });
+
+  it('downloads the export with the keyboard: one call, a link to the Blob clicked, then revoked (F2)', async () => {
+    const { api, blob } = renderExport([{ filename: 'summer-reads.md' }]);
+    const download = stubDownload();
+    const user = userEvent.setup();
+
+    await tabTo(user, await exportButton());
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(download.revokeObjectURL).toHaveBeenCalledTimes(1));
+    expect(api.exportMarkdown).toHaveBeenCalledTimes(1);
+    expect(api.exportMarkdown).toHaveBeenCalledWith('l1');
+    expect(download.createObjectURL).toHaveBeenCalledTimes(1);
+    expect(download.createObjectURL.mock.calls[0]![0]).toBe(blob);
+    expect(download.clicked).toEqual([{ href: OBJECT_URL, download: 'summer-reads.md' }]);
+    expect(download.revokeObjectURL).toHaveBeenCalledWith(OBJECT_URL);
+    expect(download.revokeObjectURL.mock.invocationCallOrder[0]).toBeGreaterThan(
+      download.click.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('shows no message when the export succeeds (F2)', async () => {
+    renderExport([{ filename: 'summer-reads.md' }]);
+    const download = stubDownload();
+    const user = userEvent.setup();
+
+    await user.click(await exportButton());
+
+    await waitFor(() => expect(download.revokeObjectURL).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    const said = screen.getAllByRole('status').map((s) => s.textContent);
+    expect(said.filter((text) => text !== '')).toEqual([]);
+  });
+
+  it('names the downloaded file as the API did (F2)', async () => {
+    renderExport([{ filename: 'from-the-api.md' }]);
+    const download = stubDownload();
+    const user = userEvent.setup();
+
+    await user.click(await exportButton());
+
+    await waitFor(() => expect(download.clicked).toHaveLength(1));
+    expect(download.clicked[0]!.download).toBe('from-the-api.md');
+  });
+
+  it.each([
+    ['the API answers 500', new ApiError(500, 'boom')],
+    ['the network fails', new TypeError('Failed to fetch')],
+  ])('says the export failed and keeps the list when %s (F3)', async (_, error) => {
+    const { api } = renderExport([error]);
+    const download = stubDownload();
+    const user = userEvent.setup();
+
+    await user.click(await exportButton());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(EXPORT_FAILED);
+    expect(api.exportMarkdown).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('heading', { level: 2, name: 'Summer reads' })).toBeInTheDocument();
+    const items = within(screen.getByRole('list')).getAllByRole('listitem');
+    expect(items.map((item) => item.querySelector('cite')?.textContent)).toEqual([
+      'The Left Hand of Darkness',
+      'Invisible Cities',
+    ]);
+    expect(screen.getByRole('button', { name: 'Export as Markdown' })).toBeInTheDocument();
+    expect(download.createObjectURL).not.toHaveBeenCalled();
+    expect(download.click).not.toHaveBeenCalled();
+  });
+
+  it('removes the export alert once the export is tried again and succeeds (F4)', async () => {
+    const { api } = renderExport([new ApiError(500, 'boom'), { filename: 'summer-reads.md' }]);
+    const download = stubDownload();
+    const user = userEvent.setup();
+    await user.click(await exportButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent(EXPORT_FAILED);
+
+    await user.click(screen.getByRole('button', { name: 'Export as Markdown' }));
+
+    await waitFor(() => expect(download.revokeObjectURL).toHaveBeenCalledTimes(1));
+    expect(api.exportMarkdown).toHaveBeenCalledTimes(2);
+    expect(download.clicked).toEqual([{ href: OBJECT_URL, download: 'summer-reads.md' }]);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('inserts a new export alert when the export fails twice in a row (guide: a repeated failure is announced again)', async () => {
+    renderExport([new ApiError(500, 'boom'), new TypeError('Failed to fetch')]);
+    stubDownload();
+    const user = userEvent.setup();
+    await user.click(await exportButton());
+    const first = await screen.findByRole('alert');
+
+    await user.click(screen.getByRole('button', { name: 'Export as Markdown' }));
+
+    await waitFor(() => expect(screen.getByRole('alert')).not.toBe(first));
+    expect(screen.getByRole('alert')).toHaveTextContent(EXPORT_FAILED);
+  });
+
+  it('ignores a second activation while an export runs: one call, one download (review: no file downloaded twice)', async () => {
+    const pending = held();
+    const { api } = renderExport([pending.outcome]);
+    const download = stubDownload();
+    const user = userEvent.setup();
+    const button = await exportButton();
+    await user.click(button);
+    await waitFor(() => expect(api.exportMarkdown).toHaveBeenCalledTimes(1));
+
+    await user.click(button);
+    expect(api.exportMarkdown).toHaveBeenCalledTimes(1);
+    pending.settle('ok');
+
+    await waitFor(() => expect(download.revokeObjectURL).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(api.exportMarkdown).toHaveBeenCalledTimes(1);
+    expect(download.createObjectURL).toHaveBeenCalledTimes(1);
+    expect(download.clicked).toEqual([{ href: OBJECT_URL, download: 'summer-reads.md' }]);
+  });
+});
